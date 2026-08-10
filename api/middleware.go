@@ -11,17 +11,25 @@ import (
 
 // Secret key for signing JWT
 var jwtSecret = []byte(os.Getenv("SECRET_TOKEN"))
+
 // The `[]byte` is a slice of bytes - used to create and verify the signature of the JWTs.
 
 // intercept incoming requests and validate their JWT tokens
 func JWTAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		tokenString := c.GetHeader("Authorization")
-		if tokenString == "" {
+		authorizationHeader := c.GetHeader("Authorization")
+		if authorizationHeader == "" {
 			ResponseJSON(c, http.StatusUnauthorized, "Authorization token required", nil)
 			c.Abort()
 			return
 		}
+
+		tokenString := authorizationHeader
+		const bearerPrefix = "Bearer "
+		if len(authorizationHeader) > len(bearerPrefix) && authorizationHeader[:len(bearerPrefix)] == bearerPrefix {
+			tokenString = authorizationHeader[len(bearerPrefix):]
+		}
+
 		// parse and validate the token
 		_, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 			// Validate the signing method
