@@ -14,6 +14,14 @@ import (
 	"gorm.io/gorm"
 )
 
+func setupRouter() *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	router := gin.Default()
+	router.POST("/token", api.GenerateJWT)
+	protected := router.Group("/", api.JWTAuthMiddleware())
+	protected.GET("/books", api.GetBooks)
+	return router
+}
 
 func setupTestDB() {
 	var err error
@@ -75,6 +83,60 @@ func TestGetBooks(t *testing.T) {
 
 	if len(response.Data.([]interface{})) == 0 {
 		t.Errorf("Expected non-empty books list")
+	}
+}
+
+func TestLoginAndFetchBooks(t *testing.T) {
+	setupTestDB()
+	addBook()
+	router := setupRouter()
+
+	loginPayload := map[string]string{
+		"username": "admin",
+		"password": "password",
+	}
+	loginJSON, _ := json.Marshal(loginPayload)
+	loginReq, _ := http.NewRequest("POST", "/token", bytes.NewBuffer(loginJSON))
+	loginReq.Header.Set("Content-Type", "application/json")
+
+	loginRecorder := httptest.NewRecorder()
+	router.ServeHTTP(loginRecorder, loginReq)
+
+	if status := loginRecorder.Code; status != http.StatusOK {
+		t.Fatalf("Expected login status %d, got %d", http.StatusOK, status)
+	}
+
+	var loginResponse api.JsonResponse
+	if err := json.NewDecoder(loginRecorder.Body).Decode(&loginResponse); err != nil {
+		t.Fatalf("Failed to decode login response: %v", err)
+	}
+
+	tokenData, ok := loginResponse.Data.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Expected token payload, got %T", loginResponse.Data)
+	}
+	token, ok := tokenData["token"].(string)
+	if !ok || token == "" {
+		t.Fatalf("Expected non-empty token, got %v", loginResponse.Data)
+	}
+
+	booksReq, _ := http.NewRequest("GET", "/books", nil)
+	booksReq.Header.Set("Authorization", "Bearer "+token)
+	booksRecorder := httptest.NewRecorder()
+	router.ServeHTTP(booksRecorder, booksReq)
+
+	if status := booksRecorder.Code; status != http.StatusOK {
+		t.Fatalf("Expected books status %d, got %d", http.StatusOK, status)
+	}
+
+	var booksResponse api.JsonResponse
+	if err := json.NewDecoder(booksRecorder.Body).Decode(&booksResponse); err != nil {
+		t.Fatalf("Failed to decode books response: %v", err)
+	}
+
+	books, ok := booksResponse.Data.([]interface{})
+	if !ok || len(books) == 0 {
+		t.Fatalf("Expected non-empty books list after login")
 	}
 }
 
@@ -155,4 +217,3 @@ func TestDeleteBook(t *testing.T) {
 		t.Errorf("Expected book to be deleted, but it still exists")
 	}
 }
-
